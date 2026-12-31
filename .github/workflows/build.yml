@@ -1,0 +1,88 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'jinsb/**'
+      - 'jinsb.xcodeproj/**'
+      - 'source/**'
+      - 'tools/**'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: 'Product bundle identifier'
+        required: false
+        default: 'com.mingzi.jinsb'
+      configuration:
+        description: 'Build configuration'
+        required: false
+        default: 'Release'
+        type: choice
+        options: [Release, Debug]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    env:
+      BID: ${{ github.event.inputs.bundle_id || 'com.mingzi.jinsb' }}
+      CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -E 'iphoneos' || true
+
+      - name: Prepare built-in source
+        run: python3 tools/make_source.py source --inline jinsb/default_source.json
+
+      - name: Build (unsigned arm64e)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project jinsb.xcodeproj \
+            -scheme jinsb \
+            -configuration "$CONFIG" \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            DEVELOPMENT_TEAM="" \
+            PRODUCT_BUNDLE_IDENTIFIER="$BID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            ARCHS=arm64e \
+            ONLY_ACTIVE_ARCH=NO \
+            build 2>&1 | tee xcodebuild.log
+
+      - name: Package IPA
+        run: |
+          APP="build/Build/Products/${CONFIG}-iphoneos/jinsb.app"
+          ls -la "$APP" || exit 1
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qr "jinsb-${BID}-unsigned.ipa" Payload
+          unzip -l "jinsb-${BID}-unsigned.ipa" | head -20
+          file "Payload/jinsb.app/jinsb"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jinsb-unsigned-ipa
+          path: jinsb-*-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
+          if-no-files-found: ignore
