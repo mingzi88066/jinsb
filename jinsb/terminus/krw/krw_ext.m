@@ -8,6 +8,8 @@
 #import <mach/mach.h>
 #import <mach/mach_time.h>
 
+#import "krw_vmstats_compat.h"
+
 @interface KRWContext (ExtBulk)
 - (void)releaseObservedLoadResult:(nullable KRWModelLoadResult *)result;
 @end

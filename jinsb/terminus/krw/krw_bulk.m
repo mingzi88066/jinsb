@@ -7,6 +7,8 @@
 #import <string.h>
 #import <unistd.h>
 
+#import "krw_vmstats_compat.h"
+
 static NSString *const KRWBulkErrorDomain = @"com.0xjohnny.krw";
 static const uint64_t kBulkPageSize = 0x4000ULL;
 static const NSUInteger kBulkPrimeCalls = 16;
