@@ -21,6 +21,8 @@ static NSString *sha256(NSData *d) {
     for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [s appendFormat:@"%02x", h[i]]; return s;
 }
 static NSString *text(id v) { return [v isKindOfClass:NSString.class] ? v : [v isKindOfClass:NSNumber.class] ? [v stringValue] : nil; }
+// A package for an app: "app" is a bundle id, an array of them, or "*" (any app).
+static BOOL has_app_field(id v) { return ([v isKindOfClass:NSString.class] && [v length]) || ([v isKindOfClass:NSArray.class] && [v count]); }
 // A package identifier names files and defaults keys: letters, digits, ".", "-", "_" only.
 static BOOL valid_id(NSString *s) {
     if (!s.length || s.length > 100 || [s hasPrefix:@"."]) return NO;
@@ -133,7 +135,7 @@ static void ready_made(void) {
     static dispatch_once_t once; dispatch_once(&once, ^{
         NSUserDefaults *d = NSUserDefaults.standardUserDefaults; NSMutableArray *given = [([d arrayForKey:@"readyMade"] ?: @[]) mutableCopy]; NSDictionary *own = sources_all().firstObject;
         for (NSDictionary *p in own[@"packages"]) {
-            NSString *identifier = text(p[@"id"]); if (!text(p[@"app"]) || !text(p[@"script"]).length || !rl_device_fits(text(p[@"only"]))) continue;
+            NSString *identifier = text(p[@"id"]); if (!has_app_field(p[@"app"]) || !text(p[@"script"]).length || !rl_device_fits(text(p[@"only"]))) continue;
             NSDictionary *have = sources_installed_package(identifier); BOOL first = ![given containsObject:identifier];
             if (have ? sources_compare_versions(p[@"version"], text(have[@"version"])) != NSOrderedDescending : !first) { if (first) [given addObject:identifier]; continue; }
             NSMutableDictionary *m = [p mutableCopy]; m[@"installed"] = @(NSDate.date.timeIntervalSince1970);

@@ -107,17 +107,25 @@ void app_inject(NSString *bundle, void (^done)(NSString *)) {
 }
 
 // ---------------- the tweaks ----------------
-static NSString *app_of(NSDictionary *p) { id a = p[@"app"]; return [a isKindOfClass:NSString.class] && [a length] ? a : nil; }
+// "app" in package.json: one bundle id, an array of them, or "*" for any app the user injects.
+static BOOL app_matches(NSDictionary *p, NSString *bundle) {
+    id a = p[@"app"];
+    if ([a isKindOfClass:NSString.class]) return [a isEqualToString:bundle] || [a isEqualToString:@"*"];
+    if ([a isKindOfClass:NSArray.class]) for (id x in (NSArray *)a) if ([x isKindOfClass:NSString.class] && ([x isEqualToString:bundle] || [x isEqualToString:@"*"])) return YES;
+    return NO;
+}
+static BOOL app_has_target(NSDictionary *p) { id a = p[@"app"]; return ([a isKindOfClass:NSString.class] && [a length]) || ([a isKindOfClass:NSArray.class] && [a count]); }
 NSArray<NSDictionary *> *app_tweaks(NSString *bundle) {
-    NSMutableArray *a = [NSMutableArray array]; for (NSDictionary *p in sources_installed()) if ([app_of(p) isEqualToString:bundle] && rl_device_fits(p[@"only"])) [a addObject:p]; return a;
+    NSMutableArray *a = [NSMutableArray array]; for (NSDictionary *p in sources_installed()) if (app_matches(p, bundle) && rl_device_fits(p[@"only"])) [a addObject:p]; return a;
 }
 void tweak_script_set_active(NSString *identifier, BOOL on) {
-    NSString *app = app_of(sources_installed_package(identifier)); if (!app) { script_set_active(identifier, on); return; }
-    engine *e = engine_of(app); if (e) e->set_active(identifier, on);
+    NSDictionary *p = sources_installed_package(identifier); if (!p || !app_has_target(p)) { script_set_active(identifier, on); return; }
+    for (int i = 0; i < NE; i++) { engine *e = &gE[i]; if (e->bundle && app_matches(p, e->bundle)) { engine *r = engine_of(e->bundle); if (r) r->set_active(identifier, on); } }
 }
 BOOL tweak_script_is_running(NSString *identifier) {
-    NSString *app = app_of(sources_installed_package(identifier)); if (!app) return script_is_running(identifier);
-    engine *e = engine_of(app); return e && e->is_running(identifier);
+    NSDictionary *p = sources_installed_package(identifier); if (!p || !app_has_target(p)) return script_is_running(identifier);
+    for (int i = 0; i < NE; i++) { engine *e = &gE[i]; if (e->bundle && app_matches(p, e->bundle)) { engine *r = engine_of(e->bundle); if (r && r->is_running(identifier)) return YES; } }
+    return NO;
 }
 NSString *app_eval(NSString *code) { return gNow && *gNow->ready ? gNow->eval(code) : @"no app entered"; }
 NSString *app_hook_stats(void) { return gNow && *gNow->ready ? gNow->stats() : @"no app entered"; }

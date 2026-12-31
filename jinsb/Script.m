@@ -313,7 +313,21 @@ static NSString *const kPrelude = @""
 "function onPrefs(fn) { __onPrefs(fn); }"
 "function onSwitch(fn) { __onSwitch(fn); }"
 "function whenGone(obj, sel, arg) { __gone(obj, String(sel), arg || 0); }"
-"function log(...a) { __log(a.map(x => typeof x === 'string' ? x : (x && x.__h ? String(x) : JSON.stringify(x))).join(' ')); }";
+"function log(...a) { __log(a.map(x => typeof x === 'string' ? x : (x && x.__h ? String(x) : JSON.stringify(x))).join(' ')); }"
+"function local(name) { return __local(String(name)); }"
+"function readFile(path) { return __file('read', String(path), null); }"
+"function writeFile(path, data) { return __file('write', String(path), data); }"
+"function appendFile(path, data) { return __file('append', String(path), data); }"
+"function fileExists(path) { return __file('exists', String(path), null); }"
+"function fileRemove(path) { return __file('remove', String(path), null); }"
+"function fileList(path) { return __file('list', String(path), null); }"
+"function httpGet(url, cb) { __http('GET', String(url), null, cb); }"
+"function httpPost(url, body, cb) { __http('POST', String(url), body, cb); }"
+"function httpRequest(method, url, body, cb) { __http(String(method), String(url), body, cb); }"
+"function storeGet(key) { return __store('get', String(key), null); }"
+"function storeSet(key, value) { return __store('set', String(key), value); }"
+"function clipboardGet() { return __clipboard('get', null); }"
+"function clipboardSet(text) { return __clipboard('set', text); }";
 
 static void run_guarded(ScriptTweak *tw, NSString *what, void (^block)(void)) {
     @autoreleasepool { @try { block(); } @catch (id e) { rl_log(@"[JS %@] %@: %@", tw.identifier, what, e); }
@@ -395,6 +409,50 @@ static ScriptTweak *make_tweak(NSString *identifier) {
         dispatch_source_set_event_handler(timer, ^{ ScriptTweak *t2 = weak; if (t2.active && g_rl_ready) run_guarded(t2, @"every", ^{ [fn callWithArguments:@[]]; }); });
         dispatch_resume(timer); [t.keep addObject:timer];
         return [JSValue valueWithObject:^{ dispatch_source_cancel(timer); } inContext:cc]; };
+    // ---- local helpers: these run in this app, not in SpringBoard ----
+    c[@"__local"] = ^JSValue *(NSString *name) {
+        JSContext *cc = [JSContext currentContext]; Class k = name.length ? NSClassFromString(name) : Nil;
+        return k ? obj_to_js((id)k, cc) : [JSValue valueWithNullInContext:cc]; };
+    c[@"__file"] = ^JSValue *(NSString *op, NSString *path, JSValue *value) {
+        JSContext *cc = [JSContext currentContext]; NSError *err = nil; if (!path.length) return [JSValue valueWithNullInContext:cc];
+        if ([op isEqualToString:@"read"]) { NSData *d = [NSData dataWithContentsOfFile:path options:0 error:&err]; if (!d) return [JSValue valueWithNullInContext:cc];
+            NSString *s = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding]; return s ? [JSValue valueWithObject:s inContext:cc] : [JSValue valueWithNullInContext:cc]; }
+        if ([op isEqualToString:@"write"] || [op isEqualToString:@"append"]) {
+            id o = js_to_obj(value); NSData *d = [o isKindOfClass:NSData.class] ? o : [o isKindOfClass:NSString.class] ? [o dataUsingEncoding:NSUTF8StringEncoding] : nil;
+            if (!d) return [JSValue valueWithBool:NO inContext:cc];
+            if ([op isEqualToString:@"append"] && [NSFileManager.defaultManager fileExistsAtPath:path]) {
+                NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:path]; if (!h) return [JSValue valueWithBool:NO inContext:cc];
+                @try { [h seekToEndOfFile]; [h writeData:d]; [h closeFile]; return [JSValue valueWithBool:YES inContext:cc]; } @catch (id e) { @try { [h closeFile]; } @catch (id e2) {} return [JSValue valueWithBool:NO inContext:cc]; } }
+            return [JSValue valueWithBool:[d writeToFile:path options:NSDataWritingAtomic error:&err] inContext:cc]; }
+        if ([op isEqualToString:@"exists"]) return [JSValue valueWithBool:[NSFileManager.defaultManager fileExistsAtPath:path] inContext:cc];
+        if ([op isEqualToString:@"remove"]) return [JSValue valueWithBool:[NSFileManager.defaultManager removeItemAtPath:path error:&err] inContext:cc];
+        if ([op isEqualToString:@"list"]) { NSArray *a = [NSFileManager.defaultManager contentsOfDirectoryAtPath:path error:&err]; return a ? obj_to_js(a, cc) : [JSValue valueWithNullInContext:cc]; }
+        return [JSValue valueWithNullInContext:cc]; };
+    c[@"__http"] = ^(NSString *method, NSString *url, JSValue *body, JSValue *cb) {
+        if (!url.length) return; NSURL *u = [NSURL URLWithString:url]; if (!u) return;
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:20];
+        req.HTTPMethod = method.length ? method.uppercaseString : @"GET";
+        if (body && body.isObject && !body.isNull) { id o = js_to_obj(body);
+            if ([o isKindOfClass:NSData.class]) req.HTTPBody = o;
+            else if ([o isKindOfClass:NSDictionary.class] || [o isKindOfClass:NSArray.class]) { NSData *jd = [NSJSONSerialization dataWithJSONObject:o options:0 error:nil]; if (jd) { req.HTTPBody = jd; [req setValue:@"application/json; charset=utf-8" forHTTPHeaderField:@"Content-Type"]; } }
+            else if (o) req.HTTPBody = [[o description] dataUsingEncoding:NSUTF8StringEncoding]; }
+        NSURLSessionDataTask *task = [NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+            NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+            NSInteger status = [resp isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)resp).statusCode : 0;
+            dispatch_async(rl_tweak_queue(), ^{ ScriptTweak *t2 = weak; if (!t2 || !t2.active || !g_rl_ready) return;
+                run_guarded(t2, @"http", ^{ if (!cb.isObject) return; NSMutableDictionary *r = [NSMutableDictionary dictionary]; r[@"status"] = @(status);
+                    if (text) r[@"body"] = text; if (err) r[@"error"] = err.localizedDescription ?: @"error"; [cb callWithArguments:@[r]]; }); }); }];
+        [task resume]; };
+    c[@"__store"] = ^JSValue *(NSString *op, NSString *key, JSValue *value) {
+        JSContext *cc = [JSContext currentContext]; NSUserDefaults *d = NSUserDefaults.standardUserDefaults; NSString *k = [@"js." stringByAppendingString:key ?: @""];
+        if ([op isEqualToString:@"get"]) return obj_to_js([d objectForKey:k], cc);
+        if ([op isEqualToString:@"set"]) { id o = js_to_obj(value); if (o) [d setObject:o forKey:k]; else [d removeObjectForKey:k]; return [JSValue valueWithBool:YES inContext:cc]; }
+        return [JSValue valueWithNullInContext:cc]; };
+    c[@"__clipboard"] = ^JSValue *(NSString *op, JSValue *value) {
+        JSContext *cc = [JSContext currentContext]; UIPasteboard *pb = UIPasteboard.generalPasteboard;
+        if ([op isEqualToString:@"get"]) return obj_to_js(pb.string, cc);
+        if ([op isEqualToString:@"set"]) { pb.string = value.isString ? value.toString : (value.isNull || value.isUndefined ? @"" : [value toString]); return [JSValue valueWithBool:YES inContext:cc]; }
+        return [JSValue valueWithNullInContext:cc]; };
     struct utsname u; uname(&u); CGRect b = UIScreen.mainScreen.bounds;
     c[@"device"] = @{ @"model": @(u.machine), @"system": UIDevice.currentDevice.systemVersion ?: @"", @"width": @(b.size.width), @"height": @(b.size.height), @"scale": @(UIScreen.mainScreen.scale), @"duo": rl_device_is_duo() ? @YES : @NO };
     [c evaluateScript:kPrelude];
@@ -412,12 +470,18 @@ static BOOL start(NSString *identifier, NSString *script) {
 }
 
 // "app" in package.json: the bundle identifier of the app the script is for; without it the script is SpringBoard's.
+// It may also be an array of bundle ids, or "*" for every app the user injects.
+static BOOL app_field_has_target(id a) { return ([a isKindOfClass:NSString.class] && [a length]) || ([a isKindOfClass:NSArray.class] && [a count]); }
+static BOOL app_field_matches(id a, NSString *bundle) {
+    if ([a isKindOfClass:NSString.class]) return [a isEqualToString:bundle] || [a isEqualToString:@"*"];
+    if ([a isKindOfClass:NSArray.class]) for (id x in (NSArray *)a) if ([x isKindOfClass:NSString.class] && ([x isEqualToString:bundle] || [x isEqualToString:@"*"])) return YES;
+    return NO; }
 static BOOL for_this_target(NSDictionary *p) {
-    NSString *app = [p[@"app"] isKindOfClass:NSString.class] && [p[@"app"] length] ? p[@"app"] : nil;
+    id a = p[@"app"];
 #ifdef RL_APP_ENGINE
-    return [app isEqualToString:inj_target_bundle()];
+    return app_field_has_target(a) && app_field_matches(a, inj_target_bundle());
 #else
-    return app == nil;
+    return !app_field_has_target(a);
 #endif
 }
 BOOL script_start(NSString *identifier) { NSDictionary *p = sources_installed_package(identifier); return p && for_this_target(p) && rl_device_fits(p[@"only"]) ? start(identifier, p[@"script"]) : NO; }

@@ -88,7 +88,7 @@ static NSString *number_text(double v, double step) { return step >= 1 ? [NSStri
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:SourcesChanged object:nil];
 }
 - (void)reload {
-    NSMutableArray *a = [NSMutableArray array]; for (NSDictionary *p in sources_installed()) if (rl_device_fits(p[@"only"]) && !p[@"app"]) [a addObject:p];       // (tweaks for an app: "Apps" tab)
+    NSMutableArray *a = [NSMutableArray array]; for (NSDictionary *p in sources_installed()) { id ap = p[@"app"]; BOOL app = ([ap isKindOfClass:NSString.class] && [(NSString *)ap length]) || ([ap isKindOfClass:NSArray.class] && [(NSArray *)ap count]); if (rl_device_fits(p[@"only"]) && !app) [a addObject:p]; }       // (tweaks for an app: "Apps" tab)
     _installed = a; [self.tableView reloadData];
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reload]; }

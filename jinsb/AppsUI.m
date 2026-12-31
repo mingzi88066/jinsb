@@ -75,8 +75,9 @@ static UIImage *app_icon(NSString *bundle, void (^later)(UIImage *)) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray<TargetApp *> *all = app_list(); NSMutableArray *with = [NSMutableArray array], *others = [NSMutableArray array]; NSMutableSet *seen = [NSMutableSet set];
         for (TargetApp *a in all) { [seen addObject:a.bundle]; [app_tweaks(a.bundle).count ? with : others addObject:a]; }
-        for (NSDictionary *p in sources_installed()) { NSString *b = p[@"app"]; if (![b isKindOfClass:NSString.class] || [seen containsObject:b]) continue; [seen addObject:b];       // before Inject the list of apps is empty
-            TargetApp *a = [TargetApp new]; a.bundle = b; a.name = b; [with addObject:a]; }
+        for (NSDictionary *p in sources_installed()) { id av = p[@"app"]; NSArray *bs = [av isKindOfClass:NSString.class] ? @[av] : [av isKindOfClass:NSArray.class] ? av : @[];
+            for (id b in bs) { if (![b isKindOfClass:NSString.class] || ![b length] || [b isEqualToString:@"*"] || [seen containsObject:b]) continue; [seen addObject:b];       // before Inject the list of apps is empty
+                TargetApp *a = [TargetApp new]; a.bundle = b; a.name = b; [with addObject:a]; } }
         dispatch_async(dispatch_get_main_queue(), ^{ self->_with = with; self->_others = others; [self.tableView reloadData]; }); });
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
