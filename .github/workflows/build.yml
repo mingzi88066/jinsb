@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     env:
       BID: ${{ github.event.inputs.bundle_id || 'com.mingzi.jinsb' }}
       CONFIG: ${{ github.event.inputs.configuration || 'Release' }}
