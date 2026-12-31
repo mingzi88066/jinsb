@@ -7,10 +7,8 @@
 // layout. Xcode 26.6 and older SDKs still declare the 62-word layout; the KRW
 // code only treats the host_statistics64 copyout buffer as an opaque word
 // array, so widen the user-space count and buffer size to match the kernel.
-#if defined(HOST_VM_INFO64_COUNT) && (HOST_VM_INFO64_COUNT != 0x68)
+// (The SDK macro contains sizeof(), so it cannot be compared in #if.)
 #undef HOST_VM_INFO64_COUNT
-#define HOST_VM_INFO64_COUNT 0x68
-#define KRW_VMSTATS_SDK_WIDENED 1
-#endif
+#define HOST_VM_INFO64_COUNT ((mach_msg_type_number_t)0x68)
 
 #endif
