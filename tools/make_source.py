@@ -31,7 +31,7 @@ for name in sorted(os.listdir(tweaks)) if os.path.isdir(tweaks) else []:
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}', p['id']): die(f'{name}: "id" may hold letters, digits, ".", "-", "_"')
     if any(q['id'] == p['id'] for q, _, _ in packages): die(f'{name}: the id {p["id"]} is used twice')
     if p.get('only') not in (None, 'duo', 'bar'): die(f'{name}: "only" is "duo" (the two-display iPhone) or "bar" (every other device)')
-    if 'app' in p and not (isinstance(p['app'], str) and re.fullmatch(r'[A-Za-z0-9.-]+', p['app'])): die(f'{name}: "app" is the bundle identifier of the app the tweak runs in')
+    if 'app' in p and not (isinstance(p['app'], str) and (p['app'] == '*' or re.fullmatch(r'[A-Za-z0-9.-]+', p['app']))): die(f'{name}: "app" is the bundle identifier, "*" for all apps, or an array of bundle identifiers')
     js = os.path.join(d, 'tweak.js')
     if not os.path.isfile(js): die(f'{name}: no tweak.js')
     for r in p.get('prefs', []):
